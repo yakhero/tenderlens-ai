@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core import compliance, exports, extract, ingest, verify  # noqa: E402
+from core import compliance, coverage, exports, extract, ingest, verify  # noqa: E402
 from core.schemas import CompanyProfile, Requirement, coerce_requirement  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -171,3 +171,61 @@ def test_end_to_end_offline_sample():
     assert all(r.verified for r in reqs)
     assert compliance.evaluate(reqs, profile("a"))["decision"] == compliance.NO_BID
     assert compliance.evaluate(reqs, profile("b"))["decision"] == compliance.BID
+
+
+# ---------------------------------------------------------------- "N contracts of Rs X EACH"
+def test_each_contract_value_counts_qualifying_contracts():
+    """One big contract must not pass a rule that every one of 3 contracts clears Rs 2M."""
+    count = req(id="R-001", profile_field="similar_contracts_count", threshold="3")
+    each = req(id="R-002", profile_field="similar_contract_max_value_pkr", threshold="2000000")
+    p = CompanyProfile(similar_contracts_count=3, similar_contract_max_value_pkr=25_000_000,
+                       similar_contract_values_pkr=[25_000_000, 500_000, 500_000])
+    row = compliance.evaluate([count, each], p)["rows"][1]
+    assert row["status"] == compliance.NOT_MET          # only 1 of 3 reaches Rs 2M
+    p.similar_contract_values_pkr = ["Rs 2.5 million", "3,000,000", 2_000_000]
+    assert compliance.evaluate([count, each], p)["rows"][1]["status"] == compliance.MET
+
+
+def test_each_contract_value_without_list_is_review_not_pass():
+    count = req(id="R-001", profile_field="similar_contracts_count", threshold="3")
+    each = req(id="R-002", profile_field="similar_contract_max_value_pkr", threshold="2000000")
+    p = CompanyProfile(similar_contracts_count=3, similar_contract_max_value_pkr=25_000_000)
+    assert compliance.evaluate([count, each], p)["rows"][1]["status"] == compliance.REVIEW
+    p.similar_contract_max_value_pkr = 1_000_000
+    assert compliance.evaluate([count, each], p)["rows"][1]["status"] == compliance.NOT_MET
+
+
+# ---------------------------------------------------------------- coverage check
+def test_coverage_check_adds_what_the_model_missed():
+    """The saved sample extraction skipped the warranty, bid validity and 5 attachments."""
+    pages = ingest.read_any(str(ROOT / "data" / "tenders" / "sample_tender.txt"))
+    cache = ROOT / "data" / "cache" / "69124ed06da98df0.json"
+    reqs = verify.verify_requirements([Requirement(**d) for d in json.loads(cache.read_text())], pages)
+    out = coverage.add_missed(reqs, pages)
+    added = " | ".join(r.quote.lower() for r in out[len(reqs):])
+    assert coverage.missed_count(out) == 7
+    for must in ("warranty of three", "valid for a period of ninety", "copy of ntn certificate",
+                 "cnic", "affidavit regarding non-blacklisting"):
+        assert must in added, must
+    # agency-only clauses are not flagged as bidder obligations
+    assert "non-responsive" not in added and "evaluated" not in added
+    # running it again adds nothing new
+    assert coverage.missed_count(coverage.add_missed(out, pages)) == 7
+
+
+def test_coverage_rows_keep_decision_honest():
+    """A missed mandatory clause can never leave the verdict at a clean BID."""
+    pages = [(1, "4.4 Equipment shall carry a minimum warranty of three (03) years, on site.")]
+    out = coverage.add_missed([], pages)
+    assert len(out) == 1 and out[0].mandatory
+    assert compliance.evaluate(out, profile("b"))["decision"] == compliance.CONDITIONAL
+
+
+def test_document_near_match_is_review_not_fail():
+    r = req(profile_field="documents_on_hand",
+            text="Attach: Copies of purchase orders or completion certificates for similar contracts")
+    p = CompanyProfile(documents_on_hand=["NTN certificate", "experience certificates"])
+    row = compliance.evaluate_one(r, p)
+    assert row["status"] == compliance.REVIEW and "experience certificates" in row["evidence"]
+    p.documents_on_hand = ["NTN certificate"]           # a generic word alone is not a match
+    assert compliance.evaluate_one(r, p)["status"] == compliance.NOT_MET

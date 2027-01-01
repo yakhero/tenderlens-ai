@@ -10,10 +10,22 @@
   "years_experience": 9,
   "similar_contracts_count": 7,
   "similar_contract_max_value_pkr": 25000000,
+  "similar_contract_values_pkr": [
+    25000000,
+    8000000,
+    4500000,
+    3000000,
+    2600000,
+    1200000,
+    900000
+  ],
   "avg_annual_turnover_pkr": 60000000,
   "bank_account_scheduled_bank": true,
   "not_blacklisted": true,
-  "certifications": ["ISO 9001", "OEM authorisation"],
+  "certifications": [
+    "ISO 9001",
+    "OEM authorisation"
+  ],
   "documents_on_hand": [
     "NTN certificate",
     "sales tax registration certificate",

@@ -10,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from core import compliance, draft, exports, extract, ingest, llm, verify
+from core import compliance, coverage, draft, exports, extract, ingest, llm, verify
 from core.schemas import PROFILE_FIELDS, CompanyProfile, Requirement, coerce_requirement
 
 ROOT = Path(__file__).parent
@@ -158,7 +158,7 @@ if raw:
     b1, b2 = st.columns([1, 1])
     run = b1.button("Extract requirements", type="primary", use_container_width=True)
     if cached and b2.button(f"Load saved extraction ({len(cached)} requirements)", use_container_width=True):
-        st.session_state["reqs"] = cached
+        st.session_state["reqs"] = coverage.add_missed(verify.verify_requirements(cached, pages), pages)
         st.session_state["confirmed"] = None
 
     if run:
@@ -173,15 +173,20 @@ if raw:
                     pages, api_key, use_model,
                     progress=lambda i, n: bar.progress(i / n, text=f"Extracting, chunk {i} of {n} ({use_model})"))
                 reqs = verify.verify_requirements(reqs, pages)
+                save_cache(h, reqs)  # cache the model's own output; the coverage check re-runs on load
+                reqs = coverage.add_missed(reqs, pages)
                 st.session_state["reqs"] = reqs
                 st.session_state["confirmed"] = None
-                save_cache(h, reqs)
                 bar.empty()
                 if llm.LAST_WORKING_MODEL and llm.LAST_WORKING_MODEL != use_model:
                     st.session_state["model"] = llm.LAST_WORKING_MODEL
                     st.info(f"{use_model} was retired by Google, so it ran on {llm.LAST_WORKING_MODEL} instead.")
                 st.success(f"{len(reqs)} requirements extracted with {llm.LAST_WORKING_MODEL or use_model} · "
                            f"{verify.verification_rate(reqs)}% of citations auto-verified")
+                missed = coverage.missed_count(reqs)
+                if missed:
+                    st.warning(f"The coverage check found {missed} bidder obligation(s) the AI did not extract. "
+                               "They are added below as rows noted 'added by coverage check' - review them.")
             except llm.LLMError as e:
                 bar.empty()
                 st.error(f"Extraction failed: {e}")

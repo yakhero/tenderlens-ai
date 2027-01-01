@@ -55,6 +55,13 @@ RULES
 - "threshold": the number or code the requirement demands, as a plain string
   ("5", "5000000", "C-4", "2026-10-15"). Convert "Rs 5 million" to "5000000".
   Use "" when there is no threshold. NEVER invent one.
+- A LIST of documents to attach ("(a) ... (b) ... (c) ...") is one item PER document, each with
+  profile_field "documents_on_hand" and its own verbatim quote. Do not merge or skip list items.
+- Do not skip commitments the bidder must give: bid validity period, warranty period, delivery
+  period, after-sales service, performance security. Map them to "other" if nothing fits, and
+  put the number of days/years in "threshold".
+- "At least N similar contracts, each of value Rs X" is TWO items: one similar_contracts_count
+  (threshold N) and one similar_contract_max_value_pkr (threshold X, the value EACH must reach).
 - Skip instructions aimed at the procuring agency, boilerplate, and page headers.
 - Do NOT compute, compare, score, or decide eligibility. Extraction only.
 - If a requirement is unclear, still extract it and set profile_field to "other".

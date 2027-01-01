@@ -66,6 +66,10 @@ def parse_pec(value) -> Optional[int]:
     return PEC_ORDER.index(code) if code in PEC_ORDER else None
 
 
+GENERIC_DOC_WORDS = {"copy", "copies", "attach", "attached", "document", "documents", "certificate",
+                     "certificates", "valid", "issued", "last", "years", "three", "with", "from", "letter"}
+
+
 def _doc_match(requirement_text: str, docs: List[str]) -> bool:
     words = set(re.findall(r"[a-z]{4,}", requirement_text.lower()))
     for d in docs:
@@ -75,8 +79,59 @@ def _doc_match(requirement_text: str, docs: List[str]) -> bool:
     return False
 
 
-def evaluate_one(req: Requirement, profile: CompanyProfile) -> dict:
-    """One requirement -> {status, evidence}. Unknown is always Needs Review, never a guess."""
+def _doc_partial(requirement_text: str, docs: List[str]) -> Optional[str]:
+    """A document on file that shares a meaningful word with the requirement, e.g. 'experience
+    certificates' vs 'completion certificates for similar contracts'. Worth a human look,
+    not a silent fail."""
+    words = set(re.findall(r"[a-z]{4,}", requirement_text.lower())) - GENERIC_DOC_WORDS
+    for d in docs:
+        dwords = set(re.findall(r"[a-z]{4,}", str(d).lower())) - GENERIC_DOC_WORDS
+        if words & dwords or ({"experience", "completion"} & dwords and
+                              {"completion", "experience", "similar", "contracts"} & words):
+            return str(d)
+    return None
+
+
+def contract_values(profile: CompanyProfile) -> List[float]:
+    """Per-contract values from the profile, parsed ('Rs 2.5 million' -> 2500000)."""
+    out = []
+    for v in profile.similar_contract_values_pkr or []:
+        n = parse_number(v)
+        if n is not None:
+            out.append(n)
+    return out
+
+
+def _contract_value_check(need: float, min_count: int, profile: CompanyProfile) -> dict:
+    """'At least N similar contracts, EACH worth at least Rs X.'
+
+    Counts the contracts that individually clear X. With no per-contract values on file,
+    the largest contract can only prove N = 1, so anything more is Needs Review, not a pass.
+    """
+    values = contract_values(profile)
+    if values:
+        qualifying = sum(1 for v in values if v >= need)
+        ok = qualifying >= min_count
+        return {"status": MET if ok else NOT_MET,
+                "evidence": f"Need {min_count} contract(s) of at least {need:,.0f} each / "
+                            f"company has {qualifying} of {len(values)} on file"}
+    largest = float(profile.similar_contract_max_value_pkr or 0)
+    if largest < need:
+        return {"status": NOT_MET,
+                "evidence": f"Required {need:,.0f} each / largest contract on file is {largest:,.0f}"}
+    if min_count <= 1:
+        return {"status": MET, "evidence": f"Required {need:,.0f} / largest contract is {largest:,.0f}"}
+    return {"status": REVIEW,
+            "evidence": f"Need {min_count} contracts of at least {need:,.0f} each; only the largest "
+                        f"({largest:,.0f}) is on file - add each contract's value to the profile"}
+
+
+def evaluate_one(req: Requirement, profile: CompanyProfile, min_contract_count: int = 1) -> dict:
+    """One requirement -> {status, evidence}. Unknown is always Needs Review, never a guess.
+
+    `min_contract_count` is the number of similar contracts the tender asks for elsewhere;
+    a per-contract value rule applies to each of them.
+    """
     f, thr = req.profile_field, req.threshold
     row = {
         "id": req.id, "category": req.category, "requirement": req.text,
@@ -88,6 +143,12 @@ def evaluate_one(req: Requirement, profile: CompanyProfile) -> dict:
         have = bool(getattr(profile, f))
         row.update(status=MET if have else NOT_MET,
                    evidence="Yes, on file" if have else "Company profile says no")
+    elif f == "similar_contract_max_value_pkr":
+        need = parse_number(thr)
+        if need is None:
+            row.update(status=REVIEW, evidence="No contract value extracted - check the quote")
+        else:
+            row.update(**_contract_value_check(need, min_contract_count, profile))
     elif f in NUMERIC_FIELDS:
         need, have = parse_number(thr), float(getattr(profile, f) or 0)
         if need is None:
@@ -108,9 +169,14 @@ def evaluate_one(req: Requirement, profile: CompanyProfile) -> dict:
         row.update(status=MET if hit else NOT_MET,
                    evidence=f"Holds {hit}" if hit else "Not in company certifications")
     elif f == "documents_on_hand":
-        have = _doc_match(req.text + " " + str(thr or ""), profile.documents_on_hand)
-        row.update(status=MET if have else NOT_MET,
-                   evidence="Document available" if have else "Document not marked as available")
+        needle = req.text + " " + str(thr or "")
+        if _doc_match(needle, profile.documents_on_hand):
+            row.update(status=MET, evidence="Document available")
+        else:
+            near = _doc_partial(needle, profile.documents_on_hand)
+            row.update(status=REVIEW if near else NOT_MET,
+                       evidence=f"Possible match on file: '{near}' - confirm it is the same document"
+                       if near else "Document not marked as available")
     elif f == "bid_security":
         amount = parse_number(thr)
         row.update(status=REVIEW,
@@ -126,8 +192,16 @@ def evaluate_one(req: Requirement, profile: CompanyProfile) -> dict:
     return row
 
 
+def required_contract_count(reqs: List[Requirement]) -> int:
+    """How many similar contracts the tender demands (the largest such threshold), default 1."""
+    counts = [parse_number(r.threshold) for r in reqs if r.profile_field == "similar_contracts_count"]
+    counts = [int(c) for c in counts if c]
+    return max(counts) if counts else 1
+
+
 def evaluate(reqs: List[Requirement], profile: CompanyProfile) -> dict:
-    rows = [evaluate_one(r, profile) for r in reqs]
+    n_contracts = required_contract_count(reqs)
+    rows = [evaluate_one(r, profile, n_contracts) for r in reqs]
     counts = {MET: 0, NOT_MET: 0, REVIEW: 0}
     for r in rows:
         counts[r["status"]] += 1

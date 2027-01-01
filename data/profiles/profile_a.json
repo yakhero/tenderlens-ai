@@ -10,6 +10,10 @@
   "years_experience": 2,
   "similar_contracts_count": 2,
   "similar_contract_max_value_pkr": 1500000,
+  "similar_contract_values_pkr": [
+    1500000,
+    800000
+  ],
   "avg_annual_turnover_pkr": 3000000,
   "bank_account_scheduled_bank": true,
   "not_blacklisted": true,
