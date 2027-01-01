@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from core import compliance, draft, extract, ingest, llm, verify
+from core import compliance, coverage, draft, extract, ingest, llm, verify
 from core.schemas import CompanyProfile
 
 
@@ -32,6 +32,9 @@ def main(tender_path: str, profile_path: str = "data/profiles/profile_a.json") -
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps([r.to_dict() for r in reqs], indent=1), encoding="utf-8")
     print(f"Saved extraction to {out} (the app can load this without calling the API)")
+    reqs = coverage.add_missed(reqs, pages)
+    if coverage.missed_count(reqs):
+        print(f"Coverage check added {coverage.missed_count(reqs)} obligation(s) the model missed")
 
     profile = CompanyProfile.from_dict(json.loads(Path(profile_path).read_text(encoding="utf-8")))
     result = compliance.evaluate(reqs, profile)

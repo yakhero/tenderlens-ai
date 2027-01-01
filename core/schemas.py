@@ -52,6 +52,9 @@ class CompanyProfile:
     years_experience: int = 0
     similar_contracts_count: int = 0
     similar_contract_max_value_pkr: int = 0
+    # Value of EACH similar contract, in PKR. Needed for "at least N contracts of Rs X each";
+    # the largest contract alone cannot answer that.
+    similar_contract_values_pkr: list = field(default_factory=list)
     avg_annual_turnover_pkr: int = 0
     bank_account_scheduled_bank: bool = False
     not_blacklisted: bool = False
